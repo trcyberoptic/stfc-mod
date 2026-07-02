@@ -45,6 +45,7 @@ jobs:
           if-no-files-found: error
 
   build-mac:
+    if: false  # deaktiviert: wir brauchen nur den Windows-Build
     runs-on: macos-26
     steps:
       - name: Checkout
