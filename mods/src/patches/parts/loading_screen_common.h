@@ -271,6 +271,60 @@ inline bool ReadPngDimensions(const uint8_t* data, size_t size, int32_t& width, 
   return true;
 }
 
+// CH fork: users commonly point loader_image at JPEG files, which Unity's LoadImage
+// handles fine - but with only the PNG header parser above they fell back to
+// 1334x750 and the oversized sprite rect cropped the picture. Scan the JPEG marker
+// stream for the first SOF frame header, which carries the real dimensions.
+inline bool ReadJpegDimensions(const uint8_t* data, size_t size, int32_t& width, int32_t& height)
+{
+  if (!data || size < 4 || data[0] != 0xFF || data[1] != 0xD8) { // SOI marker
+    return false;
+  }
+
+  size_t i = 2;
+  while (i + 9 < size) {
+    if (data[i] != 0xFF) {
+      ++i;
+      continue;
+    }
+    const uint8_t marker = data[i + 1];
+    if (marker == 0xFF) { // fill byte before a marker
+      ++i;
+      continue;
+    }
+    if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD8)) { // standalone markers without length
+      i += 2;
+      continue;
+    }
+    if (marker == 0xD9 || marker == 0xDA) { // EOI / start-of-scan: dimensions must precede these
+      return false;
+    }
+
+    const size_t segment_length = (static_cast<size_t>(data[i + 2]) << 8) | data[i + 3];
+    if (segment_length < 2 || i + 2 + segment_length > size) {
+      return false;
+    }
+
+    // SOF0-SOF15 carry the frame header; C4/C8/CC are DHT/JPG-extension/DAC, not frames.
+    if (marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) {
+      if (segment_length < 7) {
+        return false;
+      }
+      const int32_t parsed_height = (static_cast<int32_t>(data[i + 5]) << 8) | data[i + 6];
+      const int32_t parsed_width  = (static_cast<int32_t>(data[i + 7]) << 8) | data[i + 8];
+      if (parsed_width == 0 || parsed_height == 0) {
+        return false;
+      }
+      width  = parsed_width;
+      height = parsed_height;
+      return true;
+    }
+
+    i += 2 + segment_length;
+  }
+  return false;
+}
+
 // Loading assets live for one LoginSequence generation. Strong handles keep
 // the managed wrappers reachable while that generation is active; the next
 // LoginSequence releases them and creates fresh Unity native resources.
@@ -284,8 +338,8 @@ public:
 
     width_  = fallback_width;
     height_ = fallback_height;
-    if (!ReadPngDimensions(data, size, width_, height_)) {
-      spdlog::warn("[LS] {} is not a supported PNG; using fallback dimensions {}x{}", name, width_, height_);
+    if (!ReadPngDimensions(data, size, width_, height_) && !ReadJpegDimensions(data, size, width_, height_)) {
+      spdlog::warn("[LS] {} is not a supported PNG/JPEG; using fallback dimensions {}x{}", name, width_, height_);
     }
 
     texture_handle_ = LoadTextureFromBytes(data, size);
