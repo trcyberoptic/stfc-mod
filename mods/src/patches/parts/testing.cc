@@ -193,16 +193,21 @@ void InstallTestPatches()
 //     }
 //   }
 
-  auto queue_manager = il2cpp_get_class_helper("Assembly-CSharp", "Prime.ActionQueue", "ActionQueueManager");
-  if (!queue_manager.isValidHelper()) {
-    ErrorMsg::MissingHelper("ActionQueue", "ActionQueueManager");
-  } else {
-
-    auto is_queue_unlocked = queue_manager.GetMethod("IsQueueUnlocked");
-    if (is_queue_unlocked == nullptr) {
-      ErrorMsg::MissingStaticMethod("GameObject", "IsQueueUnlocked");
+  // CH fork: with queue_enabled = true (default) this detour is a pure passthrough,
+  // but its mere presence shares the IsQueueUnlocked prologue with the managed
+  // QueueUnlock patch in Hellebarde and crashes at login. Only install it when it
+  // actually changes behaviour.
+  if (!Config::Get().queue_enabled) {
+    auto queue_manager = il2cpp_get_class_helper("Assembly-CSharp", "Prime.ActionQueue", "ActionQueueManager");
+    if (!queue_manager.isValidHelper()) {
+      ErrorMsg::MissingHelper("ActionQueue", "ActionQueueManager");
     } else {
-      SPUD_STATIC_DETOUR(is_queue_unlocked, IsQueueEnabled);
+      auto is_queue_unlocked = queue_manager.GetMethod("IsQueueUnlocked");
+      if (is_queue_unlocked == nullptr) {
+        ErrorMsg::MissingStaticMethod("GameObject", "IsQueueUnlocked");
+      } else {
+        SPUD_STATIC_DETOUR(is_queue_unlocked, IsQueueEnabled);
+      }
     }
   }
 }

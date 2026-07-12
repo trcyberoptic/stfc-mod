@@ -62,7 +62,9 @@ namespace Patches
   constexpr bool bufffixhooks               = true;
   constexpr bool chatpatches                = true;
   constexpr bool freeresizehooks            = true;
-  constexpr bool game_version               = true;
+  // CH fork: default off — a native detour on GameServer::Initialise corrupts the
+  // managed Harmony hook the CH plugins (Hellebarde) place on the same prologue.
+  constexpr bool game_version               = false;
   constexpr bool hotkeyhooks                = true;
   constexpr bool loadingscreenhooks           = true;
   constexpr bool transitionscreenhooks          = true;
@@ -73,7 +75,8 @@ namespace Patches
   constexpr bool tempcrashfixes             = true;
   constexpr bool testpatches                = true;
   constexpr bool toastbannerhooks           = true;
-  constexpr bool uiscalehooks               = true;
+  // CH fork: default off — collides with the Ufpeppler UI-scale plugin.
+  constexpr bool uiscalehooks               = false;
   constexpr bool zoomhooks                  = true;
   constexpr bool miscpatches                = true;
   constexpr bool giftsbulkclaimhooks        = true;
@@ -180,7 +183,6 @@ namespace Sync
   constexpr bool        battlelogs         = true;
   constexpr bool        buffs              = true;
   constexpr bool        buildings          = true;
-  constexpr bool        hook_game_version  = true;
   constexpr bool        inventory          = true;
   constexpr bool        jobs               = true;
   constexpr bool        missions           = true;
