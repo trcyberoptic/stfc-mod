@@ -6,6 +6,7 @@
 #include <prime/Hub.h>
 #include <prime/IList.h>
 #include <prime/InventoryForPopup.h>
+#include <prime/InventoryUseRowWidget.h>
 #include <prime/ShopSummaryDirector.h>
 
 #include <il2cpp/il2cpp_helper.h>
@@ -17,9 +18,16 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <prime/ActionQueueManager.h>
 #include <prime/InterstitialViewController.h>
 
+namespace
+{
+constexpr int64_t kMaximumChestPurchaseMax = 160;
+}
+
+#if _WIN32
 void InventoryForPopup_set_MaxItemsToUse(auto original, InventoryForPopup* a1, int64_t a2)
 {
   if (!a1) {
@@ -30,11 +38,43 @@ void InventoryForPopup_set_MaxItemsToUse(auto original, InventoryForPopup* a1, i
     const auto max = Config::Get().extend_donation_max;
     if (max > 0) {
       a2 = max;
+    } else {
+      // Leave the initial unlimited value in place instead of applying the game's donation cap.
+      return;
     }
   }
 
   original(a1, a2);
 }
+#endif
+
+// IsChestPurchase is populated too late for the existing MaxItemsToUse setter hook, so adjust the tagged context at
+// the row-render seam instead.
+void InventoryUseRowWidget_SetWidgetData(auto original, InventoryUseRowWidget* widget)
+{
+  if (widget) {
+    if (auto* context = widget->Context; context && context->IsChestPurchase) {
+      const auto native_max    = context->MaxItemsToUse;
+      const auto requested_max = static_cast<int64_t>(Config::Get().extend_chest_purchase_max);
+      const auto bounded_max   = std::min(requested_max, kMaximumChestPurchaseMax);
+      if (native_max > 0 && bounded_max > native_max) {
+        context->MaxItemsToUse = bounded_max;
+      }
+    }
+  }
+
+  original(widget);
+}
+
+#if __APPLE__
+void UnitySlider_set_maxValue(auto original, void* a1, float a2)
+{
+  if ((a2 == 50.0f || a2 == 100.0f) && Config::Get().extend_donation_slider && Config::Get().extend_donation_max > 0) {
+    a2 = (float)Config::Get().extend_donation_max;
+  }
+  original(a1, a2);
+}
+#endif
 
 void BundleDataWidget_OnActionButtonPressedCallback(auto original, BundleDataWidget* _this)
 {
@@ -61,6 +101,34 @@ void InstallMiscPatches()
   }
 #endif
 
+  if (Config::Get().extend_chest_purchase_max > 0) {
+    auto row_widget = il2cpp_get_class_helper("Assembly-CSharp", "Digit.Prime.Inventories", "InventoryUseRowWidget");
+    if (!row_widget.isValidHelper()) {
+      ErrorMsg::MissingHelper("Digit.Prime.Inventories", "InventoryUseRowWidget");
+    } else {
+      auto ptr = row_widget.GetMethod("SetWidgetData", 0);
+      if (!ptr) {
+        ErrorMsg::MissingMethod("InventoryUseRowWidget", "SetWidgetData");
+      } else {
+        SPUD_STATIC_DETOUR(ptr, InventoryUseRowWidget_SetWidgetData);
+      }
+    }
+  }
+
+#if __APPLE__
+  auto unity_slider = il2cpp_get_class_helper("UnityEngine.UI", "UnityEngine.UI", "Slider");
+  if (!unity_slider.isValidHelper()) {
+    ErrorMsg::MissingHelper("UnityEngine.UI", "Slider");
+  } else {
+    auto set_max_ptr = unity_slider.GetMethod("set_maxValue");
+    if (!set_max_ptr) {
+      ErrorMsg::MissingMethod("Slider", "set_maxValue");
+    } else {
+      SPUD_STATIC_DETOUR(set_max_ptr, UnitySlider_set_maxValue);
+    }
+  }
+#endif
+
   auto bundle_data_widget = il2cpp_get_class_helper("Assembly-CSharp", "Digit.Prime.Shop", "BundleDataWidget");
   if (!bundle_data_widget.isValidHelper()) {
     ErrorMsg::MissingHelper("Digit.Prime.Shop", "BundleDataWidget");
@@ -70,77 +138,6 @@ void InstallMiscPatches()
       ErrorMsg::MissingMethod("BundleDataWidget", "OnActionButtonPressedCallback");
     } else
       SPUD_STATIC_DETOUR(ptr, BundleDataWidget_OnActionButtonPressedCallback);
-  }
-}
-
-struct Resolution {
-  int m_Width;
-  int m_Height;
-  int m_RefreshRate;
-
-  bool operator==(const Resolution& other) const
-  {
-    return this->m_Height == other.m_Height && this->m_Width == other.m_Width;
-  }
-};
-
-struct ResolutionArray {
-  Il2CppObject obj;
-  void*        bounds;
-  size_t       maxlength;
-  Resolution   data[1];
-};
-
-ResolutionArray* GetResolutions_Hook(auto original)
-{
-  auto resolutions = original();
-  if (!resolutions) {
-    return nullptr;
-  }
-
-#if _WIN32
-  // Modify
-  auto screenWidth  = GetSystemMetrics(SM_CXSCREEN);
-  auto screenHeight = GetSystemMetrics(SM_CYSCREEN);
-
-  int targetRefreshRate = 0;
-  for (int i = 0; i < resolutions->maxlength; ++i) {
-    auto ores = resolutions->data[i];
-    if (ores.m_Width == screenWidth && ores.m_Height == screenHeight) {
-      targetRefreshRate = std::max(ores.m_RefreshRate, targetRefreshRate);
-    }
-  }
-
-  std::vector<Resolution> res;
-  for (int i = 0; i < resolutions->maxlength; ++i) {
-    if (Config::Get().show_all_resolutions)
-      resolutions->data[i].m_RefreshRate = targetRefreshRate;
-
-    auto ores = resolutions->data[i];
-    if (Config::Get().show_all_resolutions || (ores.m_RefreshRate == targetRefreshRate || targetRefreshRate == 0)) {
-      res.push_back(ores);
-    }
-  }
-
-  res.erase(unique(res.begin(), res.end()), res.end());
-
-  const auto result_count = std::min(res.size(), resolutions->maxlength);
-  for (size_t i = 0; i < result_count; ++i) {
-    resolutions->data[i] = res[i];
-  }
-  resolutions->maxlength = result_count;
-#endif
-
-  return resolutions;
-}
-
-void InstallResolutionListFix()
-{
-  auto get_resolutions = il2cpp_resolve_icall_typed<ResolutionArray*()>("UnityEngine.Screen::get_resolutions()");
-  if (!get_resolutions) {
-    ErrorMsg::MissingMethod("UnityEngine.Screen", "get_resolutions");
-  } else {
-    SPUD_STATIC_DETOUR(get_resolutions, GetResolutions_Hook);
   }
 }
 
@@ -253,17 +250,34 @@ public:
   }
 };
 
-bool isFirstInterstitial = true;
+static std::atomic_bool g_first_popup_shown{false};
+
+bool ShouldSuppressAdditionalPopup()
+{
+  bool expected = false;
+  return !g_first_popup_shown.compare_exchange_strong(expected, true);
+}
 
 void InterstitialViewController_AboutToShow(auto original, InterstitialViewController* _this)
 {
-  if (false /* TEMP: disable_first_popup effect disabled */ && Config::Get().disable_first_popup
-      && isFirstInterstitial && _this != nullptr) {
-    isFirstInterstitial = false;
-    _this->CloseWhenReady();
-  } else {
-    original(_this);
+  original(_this);
+  if (Config::Get().only_show_first_popup && _this != nullptr) {
+    if (ShouldSuppressAdditionalPopup()) {
+      spdlog::debug("InterstitialViewController_AboutToShow: suppressing interstitial popup (already shown one)");
+      _this->CloseWhenReady();
+    } else {
+      spdlog::debug("InterstitialViewController_AboutToShow: allowing first popup of the session to show");
+    }
   }
+}
+
+void ShopSceneManager_ShowPlcOfferPopup(auto original, void* _this)
+{
+  if (Config::Get().only_show_first_popup && ShouldSuppressAdditionalPopup()) {
+    spdlog::debug("ShopSceneManager_ShowPlcOfferPopup: suppressing PLC offer popup (already shown one)");
+    return;
+  }
+  original(_this);
 }
 
 void ActionQueueManager_AddActionToQueue(auto original, ActionQueueManager* _this, long fleet_id)
@@ -289,7 +303,7 @@ void InstallTempCrashFixes()
     }
   }
 
-  auto shop_scene_manager = il2cpp_get_class_helper("Assembly-CSharp", "Digit.Prime.Shop", "ShopSceneManager");
+  static auto shop_scene_manager = il2cpp_get_class_helper("Assembly-CSharp", "Digit.Prime.Shop", "ShopSceneManager");
   if (!shop_scene_manager.isValidHelper()) {
     ErrorMsg::MissingHelper("Shop", "ShopSceneManager");
   } else {
@@ -298,6 +312,13 @@ void InstallTempCrashFixes()
       ErrorMsg::MissingMethod("ShopSceneManager", "ShouldShowRevealSequence");
     } else {
       SPUD_STATIC_DETOUR(reveal_show, ShouldShowRevealHook);
+    }
+
+    auto show_plc = shop_scene_manager.GetMethod("ShowPlcOfferPopup", 0);
+    if (!show_plc) {
+      ErrorMsg::MissingMethod("ShopSceneManager", "ShowPlcOfferPopup");
+    } else {
+      SPUD_STATIC_DETOUR(show_plc, ShopSceneManager_ShowPlcOfferPopup);
     }
   }
 
@@ -317,7 +338,7 @@ void InstallTempCrashFixes()
   static auto actionqueue_manager =
       il2cpp_get_class_helper("Assembly-CSharp", "Prime.ActionQueue", "ActionQueueManager");
   if (!actionqueue_manager.isValidHelper()) {
-    ErrorMsg::MissingHelper("ActionQueue", "ActionQueueMaanger");
+    ErrorMsg::MissingHelper("ActionQueue", "ActionQueueManager");
   } else {
     auto addtoqueue_method = actionqueue_manager.GetMethod("AddActionToQueue");
     if (addtoqueue_method == nullptr) {

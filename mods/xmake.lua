@@ -3,11 +3,15 @@ do
     add_ldflags("-v")
     set_kind("static")
 
-    -- Regenerate embedded image headers before each build
+    -- Regenerate embedded image headers when their source image changes.
     before_build(function(target)
         local function embed_image(input_file, output_file, symbol)
             if not os.isfile(input_file) then
                 raise("[error] missing file: " .. input_file)
+                return
+            end
+
+            if os.isfile(output_file) and os.mtime(output_file) >= os.mtime(input_file) then
                 return
             end
 
@@ -78,14 +82,23 @@ do
         )
     end)
 
-        -- C++ sources
+    -- C++ sources
+    -- Override only the cxx file rule on Windows CI. This leaves protobuf's
+    -- separate .proto rule and generated-object build path untouched.
+    if is_plat("windows") and os.getenv("STFC_MSVC_SCCACHE") == "1" then
+        add_rules("stfc.cxx.sccache", {override = true})
+    end
     add_files("src/**.cc")
     add_headerfiles("src/**.h")
     add_includedirs("src", { public = true })
 
     -- Packages
     add_packages("spud", "nlohmann_json", "protobuf", "libil2cpp", "eastl", "toml++", "spdlog", "simdutf", "libcurl", "capstone", "cpr")
-    add_rules("protobuf.cpp")
+    if os.getenv("STFC_PROTOBUF_SCCACHE") == "1" then
+        add_rules("stfc.protobuf.cpp.sccache")
+    else
+        add_rules("protobuf.cpp")
+    end
     add_files("src/prime/proto/*.proto")
 
     set_exceptions("cxx")
@@ -103,6 +116,7 @@ do
     if is_plat("windows") then
         add_cxflags("/bigobj")
         add_linkdirs("src/il2cpp")
+        add_syslinks("winmm")
     elseif is_plat("macosx") then
         add_cxflags("-fms-extensions")
         -- Add Objective-C++ source
@@ -111,5 +125,5 @@ do
         add_frameworks("Cocoa")
     end
 
-    set_policy("build.optimization.lto", false)
+    set_policy("build.optimization.lto", true)
 end

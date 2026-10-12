@@ -1,39 +1,19 @@
 set_project("stfc-community-mod")
 
-option("bg_image")
-    set_showmenu(true)
-    set_description("Path to a PNG to embed as the loading screen background (regenerates embedded_loading_image.h)")
-    set_default("")
-option_end()
-
-option("use_original_bg")
-    set_showmenu(true)
-    set_description("Keep the original in-game loading screen background (no custom BG replacement, logos still shown)")
-    set_default(false)
-option_end()
+includes("xmake/options.lua")
+includes("xmake/dependencies/common.lua")
 
 set_languages("c++23")
+set_runtimes("MT")
 
-set_runtimes("MT") -- Set the default build to multi-threaded static
-
-add_requires("eastl")
-add_requires("spdlog")
-add_requires("toml++")
-add_requires("nlohmann_json")
-add_requires("cpr")
-add_requireconfs("cpr.libcurl", { configs = { zlib = true } })
-add_requires("protobuf 32.1")
+includes("xmake/rules/stfc_identity.lua")
 
 if is_plat("windows") then
+    includes("xmake/dependencies/windows.lua")
     includes("win-proxy-dll")
-    add_links('rpcrt4')
-    add_links('runtimeobject')
-end
-
-if is_plat("macosx") then
-    add_requires("inifile-cpp")
-    add_requires("librsync")
-    add_requires("PLzmaSDK")
+    add_links("rpcrt4", "runtimeobject")
+elseif is_plat("macosx") then
+    includes("xmake/dependencies/macos.lua")
     includes("macos-dylib")
     includes("macos-loader")
     includes("macos-launcher")
@@ -43,18 +23,48 @@ add_rules("mode.debug")
 add_rules("mode.release")
 add_rules("mode.releasedbg")
 
-package("libil2cpp")
-on_fetch(function(package, opt)
-    return { includedirs = path.join(os.scriptdir(), "third_party/libil2cpp") }
-end)
-package_end()
-
-add_requires("spud v0.2.0-2")
-add_requires("libil2cpp")
-add_requires("simdutf", { system = false })
-
--- includes("launcher")
+includes("xmake/rules/protobuf_sccache.lua")
+includes("xmake/rules/cxx_sccache.lua")
 includes("mods")
 
--- add_repositories("local-repo build")
-add_repositories("stfc-community-mod-repo xmake-packages")
+target("il2cpp-checked-tests")
+    set_kind("binary")
+    set_default(false)
+    add_files("tests/il2cpp_checked.cc")
+    add_includedirs("mods/src")
+    add_packages("libil2cpp", "eastl")
+    set_exceptions("cxx")
+    if is_plat("windows") then
+        add_linkdirs("mods/src/il2cpp")
+    end
+
+target("il2cpp-runtime-tests")
+    set_kind("binary")
+    set_default(false)
+    add_files("tests/il2cpp_runtime.cc")
+    add_includedirs("mods/src")
+    add_packages("libil2cpp", "eastl")
+    set_exceptions("cxx")
+    if is_plat("windows") then
+        add_linkdirs("mods/src/il2cpp")
+    end
+
+target("il2cpp-class-lookup-tests")
+    set_kind("binary")
+    set_default(false)
+    add_files("tests/il2cpp_class_lookup.cc")
+    add_includedirs("mods/src")
+    add_packages("libil2cpp", "eastl")
+    set_exceptions("cxx")
+    if is_plat("windows") then
+        add_linkdirs("mods/src/il2cpp")
+    end
+
+-- Native regression fixture for the x64 trampoline used by the object tracker.
+if is_arch("x64", "x86_64") then
+    target("spud-relocation-tests")
+        set_kind("binary")
+        set_default(false)
+        add_files("tests/spud_relocation.cc")
+        add_packages("spud")
+end
